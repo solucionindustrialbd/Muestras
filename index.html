@@ -141,9 +141,6 @@ h1, h2 { text-wrap: balance; }
 .seg button { border: 0; background: none; min-height: 50px; font-weight: 600; color: var(--muted); }
 .seg button + button { border-left: 1.5px solid var(--line); }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
-.hours { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
-.tog { display: inline-flex; align-items: center; gap: 6px; min-height: 50px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--muted); font-size: 14px; font-weight: 600; }
-.tog[aria-pressed="true"] { background: var(--oil-soft); border-color: var(--oil); color: var(--oil); }
 details.more { border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
 details.more summary { padding: 14px; font-weight: 600; color: var(--accent); cursor: pointer; }
 details.more .form { padding: 4px 14px 16px; }
@@ -197,7 +194,7 @@ dl { margin: 0; }
 <script>
 (() => {
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const CONFIG = Object.assign({
   ENDPOINT: '', KEY: '',
   VENDEDORES: [{ id: 'VIT', nombre: 'Viti' }, { id: 'HEC', nombre: 'Héctor' }, { id: 'SEB', nombre: 'Seba' }]
@@ -270,7 +267,11 @@ const eqsCliente = c => eqs().filter(e => norm(e.cliente) === norm(c));
 const SUG = {
   clientes: () => freq(eqs().map(e => e.cliente)).sort((a, b) => a.localeCompare(b, 'es')),
   plantas: () => freq(eqsCliente(S.draft.cliente).map(e => e.planta)),
-  ubicaciones: () => freq(eqsCliente(S.draft.cliente).map(e => e.ubicacion)),
+  ubicTec: () => {
+    const del = eqsCliente(S.draft.cliente);
+    const dePlanta = del.filter(e => norm(e.planta) === norm(S.draft.eq.planta));
+    return freq((dePlanta.length ? dePlanta : del).map(e => e.ubicacionTecnica));
+  },
   sectores: () => {
     const del = eqsCliente(S.draft.cliente);
     const dePlanta = del.filter(e => norm(e.planta) === norm(S.draft.eq.planta));
@@ -293,10 +294,10 @@ function canon(key, v) {
 function nuevoBorrador(base) {
   return Object.assign({
     cliente: '', eqNuevo: false, equipoId: null,
-    eq: { planta: '', ubicacion: '', sector: '', tipo: '', fabricante: '', modelo: '', serie: '', observacion: '', foto: '' },
+    eq: { planta: '', sector: '', ubicacionTecnica: '', descUbicacion: '', tipo: '', fabricante: '', modelo: '', serie: '', observacion: '', foto: '' },
     coNuevo: false, compId: null,
-    co: { tipo: '', lubricacion: '', producto: '', punto: '', fabricante: '', modelo: '', serie: '', descripcion: '', foto: '' },
-    mu: { fecha: hoy(), hl: '', hlAprox: false, hm: '', hmAprox: false, producto: '' },
+    co: { tipo: '', lubricacion: '', producto: '', punto: '', descPunto: '', fabricante: '', modelo: '', serie: '', descripcion: '', foto: '' },
+    mu: { fecha: hoy(), hl: '', hm: '', producto: '' },
     codigo: null, frasco: false, sinHoras: false
   }, base || {});
 }
@@ -324,6 +325,7 @@ function codigoNuevo() {
 
 /* ───────── Navegación ───────── */
 function go(view, replace) {
+  if (S.recargar && view === 'home') { guardarBorrador(); setTimeout(() => location.reload(), 300); }
   S.view = view; S.errs = {}; S.sheet = null; S.q = '';
   if (!['home', 'ok', 'vendor', 'ayuda'].includes(view)) S.draftView = view;
   try { history[replace ? 'replaceState' : 'pushState']({ v: view }, ''); } catch (e) { /* sin historial */ }
@@ -362,10 +364,9 @@ function fotoFld(path, label) {
       ${v ? `<button type="button" class="link" data-act="quitarFoto" data-path="${path}">Quitar</button>` : ''}</div></div>`;
 }
 function horasFld(path, label, hint) {
-  const v = getp(path) || ''; const id = 'f_' + path.replace('.', '_'); const ap = getp(path + 'Aprox');
+  const v = getp(path) || ''; const id = 'f_' + path.replace('.', '_');
   return `<div class="fld" data-fld="${path}"><label for="${id}">${label}</label>
-    <div class="hours"><input id="${id}" data-m="${path}" data-num="1" type="text" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="Ej.: 1100" value="${esc(v)}">
-    <button type="button" class="tog" data-act="aprox" data-path="${path}Aprox" aria-pressed="${ap ? 'true' : 'false'}">≈ Aproximado</button></div>
+    <input id="${id}" data-m="${path}" data-num="1" type="text" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="Ej.: 1100" value="${esc(v)}">
     <p class="hint">${hint}</p></div>`;
 }
 function header(title, back, step) {
@@ -383,7 +384,7 @@ function migas() {
   const d = S.draft; const parts = [];
   if (d.cliente) parts.push(`<b>${esc(d.cliente)}</b>`);
   const e = d.equipoId && S.view !== 'equipo' && S.view !== 'equipoNuevo' ? equipoActual() : null;
-  if (e) parts.push(esc([e.planta, e.sector].filter(Boolean).join(' › ')), `<b>${esc(nombreEq(e))}</b>`);
+  if (e) parts.push(esc([e.planta, e.sector, e.ubicacionTecnica].filter(Boolean).join(' › ')), `<b>${esc(nombreEq(e))}</b>`);
   const c = d.compId && (S.view === 'muestra') ? compActual() : null;
   if (c) parts.push(`<b>${esc(c.tipo)}</b> – ${esc(c.punto)}`);
   return parts.length ? `<p class="crumb">${parts.join(' · ')}</p>` : '';
@@ -431,15 +432,16 @@ const V = {
     const l = eqsCliente(S.draft.cliente);
     return header('Nueva muestra', true, 2) + `<main class="wrap">${migas()}
       <p class="lead">¿De qué equipo?</p>
-      <div class="stack">${l.map(e => `<button class="row" data-act="elegirEq" data-id="${esc(e.id)}"><div><strong>${esc(nombreEq(e))}</strong><small>${esc([e.planta, e.sector].filter(Boolean).join(' › '))}${e.serie ? ' · Serie ' + esc(e.serie) : ''}</small></div></button>`).join('')}
+      <div class="stack">${l.map(e => `<button class="row" data-act="elegirEq" data-id="${esc(e.id)}"><div><strong>${esc(nombreEq(e))}</strong><small>${esc([e.planta, e.sector, e.ubicacionTecnica].filter(Boolean).join(' › '))}${e.descUbicacion ? ` · “${esc(e.descUbicacion)}”` : ''}${e.serie ? ' · Serie ' + esc(e.serie) : ''}</small></div></button>`).join('')}
         <button class="row new" data-act="nuevoEq"><div><strong>Nuevo equipo</strong><small>No está en la lista</small></div></button></div></main>`;
   },
   equipoNuevo() {
     return header('Nuevo equipo', true, 2) + `<main class="wrap">${migas()}
       <div class="form">
         ${fld('eq.planta', 'Nombre de planta', { sug: 'plantas', caps: 'words' })}
-        ${fld('eq.ubicacion', 'Ubicación', { sug: 'ubicaciones', ph: 'Ej.: Río Cuarto, Córdoba', caps: 'words' })}
         ${fld('eq.sector', 'Sector', { sug: 'sectores', ph: 'Ej.: Sala de máquinas' })}
+        ${fld('eq.ubicacionTecnica', 'Ubicación técnica del equipo', { sug: 'ubicTec', ph: 'Ubicación precisa en la planta', hint: 'El lugar exacto del equipo dentro de la planta. Ej.: Línea 2, nivel 1.' })}
+        ${fld('eq.descUbicacion', 'Descripción', { opt: 1, len: 120, ph: 'Ej.: “el compresor grande del fondo”', hint: 'Cómo lo llaman los operarios: el nombre de la ubicación o del equipo.' })}
         ${fld('eq.tipo', 'Tipo de equipo', { sug: 'tiposEq', ph: 'Ej.: Compresor' })}
         ${fld('eq.fabricante', 'Fabricante', { sug: 'fabEq', caps: 'words' })}
         <details class="more" ${S.draft.eq.modelo || S.draft.eq.serie || S.draft.eq.observacion || S.draft.eq.foto ? 'open' : ''}><summary>Datos opcionales: modelo, serie, observación, foto</summary><div class="form">
@@ -453,7 +455,7 @@ const V = {
     const l = cos().filter(c => c.equipoId === S.draft.equipoId);
     return header('Nueva muestra', true, 3) + `<main class="wrap">${migas()}
       <p class="lead">¿De qué componente?</p>
-      <div class="stack">${l.map(c => `<button class="row" data-act="elegirCo" data-id="${esc(c.id)}"><div><strong>${esc(c.tipo)} – ${esc(c.punto)}</strong><small>${esc(c.producto)} · Lubricación ${esc(String(c.lubricacion).toLowerCase())}</small></div></button>`).join('')}
+      <div class="stack">${l.map(c => `<button class="row" data-act="elegirCo" data-id="${esc(c.id)}"><div><strong>${esc(c.tipo)} – ${esc(c.punto)}</strong><small>${c.descPunto ? `“${esc(c.descPunto)}” · ` : ''}${esc(c.producto)} · Lubricación ${esc(String(c.lubricacion).toLowerCase())}</small></div></button>`).join('')}
         <button class="row new" data-act="nuevoCo"><div><strong>Nuevo componente</strong><small>No está en la lista</small></div></button></div></main>`;
   },
   componenteNuevo() {
@@ -466,6 +468,7 @@ const V = {
           ${e ? `<p class="err">${esc(e)}</p>` : ''}</div>
         ${fld('co.producto', 'Producto de lubricación', { sug: 'productos', ph: 'Marca y producto. Ej.: Shell Corena S4 R 46' })}
         ${fld('co.punto', 'Punto de muestra', { sug: 'puntos', ph: 'De dónde se saca la muestra' })}
+        ${fld('co.descPunto', 'Descripción del punto de muestra', { opt: 1, area: 1, ph: 'Ej.: válvula de la izquierda, detrás de la guarda' })}
         <details class="more" ${S.draft.co.fabricante || S.draft.co.modelo || S.draft.co.serie || S.draft.co.descripcion || S.draft.co.foto ? 'open' : ''}><summary>Datos opcionales: fabricante, modelo, serie, descripción, foto</summary><div class="form">
           ${fld('co.fabricante', 'Fabricante', { opt: 1, sug: 'fabCo', caps: 'words' })}
           ${fld('co.modelo', 'Modelo', { opt: 1, caps: 'characters' })}
@@ -480,23 +483,23 @@ const V = {
       <p class="lead">Datos de la muestra</p>
       <div class="form">
         ${fld('mu.fecha', 'Fecha de extracción', { type: 'date', max: hoy() })}
-        ${horasFld('mu.hl', 'Horas del lubricante', 'Horas de uso del aceite desde el último cambio. Si no tenés el dato exacto, estimalo y marcá “Aproximado”.')}
-        ${horasFld('mu.hm', 'Horas de la máquina', 'Horas totales del equipo. Si no hay horómetro, estimalo y marcá “Aproximado”.')}
+        ${horasFld('mu.hl', 'Horas del lubricante', 'Horas de uso del aceite desde el último cambio. Si no tenés el dato exacto, poné tu mejor estimación.')}
+        ${horasFld('mu.hm', 'Horas de la máquina', 'Horas totales del equipo. Si no hay horómetro, poné tu mejor estimación.')}
         ${fld('mu.producto', 'Producto', { sug: 'productos', hint: S.draft.coNuevo ? 'El aceite que tiene hoy el componente.' : 'Viene del componente. Cambialo solo si hicieron un cambio de aceite.' })}
         <div id="avisoCambio">${cambio && !S.draft.coNuevo ? '<div class="note wait">Se va a registrar como <b>cambio de producto</b>.</div>' : ''}</div>
       </div></main>` + bar('<button class="btn" data-act="okMu">Revisar</button>');
   },
   revision() {
     const d = S.draft; const e = equipoActual(); const c = compActual(); const m = d.mu;
-    const h = (v, ap) => v === '' ? '<span style="color:var(--bad)">Sin dato</span>' : `${esc(v)} h${ap ? ' (aprox.)' : ''}`;
+    const h = v => v === '' ? '<span style="color:var(--bad)">Sin dato</span>' : `${esc(v)} h`;
     const kv = rows => `<dl class="kv">${rows.filter(r => r[1]).map(r => `<dt>${r[0]}</dt><dd>${r[2] ? r[1] : esc(r[1])}</dd>`).join('')}</dl>`;
     return header('Revisar y enviar', true) + `<main class="wrap">
       <div class="code"><small>Código de la muestra</small><b id="codigo">${esc(d.codigo)}</b></div>
       <label class="check${S.errs.frasco ? ' bad' : ''}"><input type="checkbox" id="chkFrasco" data-chk="frasco" ${d.frasco ? 'checked' : ''}><span>Ya escribí este código en la etiqueta del frasco</span></label>
       ${S.errs.frasco ? `<p class="err">${esc(S.errs.frasco)}</p>` : ''}
-      <div class="card"><h3>Equipo ${d.eqNuevo ? '<span class="tag">Nuevo</span>' : ''}</h3>${kv([['Cliente', e.cliente], ['Planta', e.planta], ['Ubicación', e.ubicacion], ['Sector', e.sector], ['Tipo', e.tipo], ['Fabricante', e.fabricante], ['Modelo', e.modelo], ['N° de serie', e.serie], ['Observación', e.observacion], ['Foto', d.eqNuevo && d.eq.foto ? 'Adjunta' : '']])}</div>
-      <div class="card"><h3>Componente ${d.coNuevo ? '<span class="tag">Nuevo</span>' : ''}</h3>${kv([['Tipo', c.tipo], ['Lubricación', c.lubricacion], ['Producto', c.producto], ['Punto de muestra', c.punto], ['Fabricante', c.fabricante], ['Modelo', c.modelo], ['N° de serie', c.serie], ['Descripción', c.descripcion], ['Foto', d.coNuevo && d.co.foto ? 'Adjunta' : '']])}</div>
-      <div class="card"><h3>Muestra</h3>${kv([['Fecha de extracción', fechaAR(m.fecha)], ['Horas lubricante', h(m.hl, m.hlAprox), 1], ['Horas máquina', h(m.hm, m.hmAprox), 1], ['Producto', m.producto]])}</div>
+      <div class="card"><h3>Equipo ${d.eqNuevo ? '<span class="tag">Nuevo</span>' : ''}</h3>${kv([['Cliente', e.cliente], ['Planta', e.planta], ['Sector', e.sector], ['Ubicación técnica', e.ubicacionTecnica], ['Descripción', e.descUbicacion], ['Tipo', e.tipo], ['Fabricante', e.fabricante], ['Modelo', e.modelo], ['N° de serie', e.serie], ['Observación', e.observacion], ['Foto', d.eqNuevo && d.eq.foto ? 'Adjunta' : '']])}</div>
+      <div class="card"><h3>Componente ${d.coNuevo ? '<span class="tag">Nuevo</span>' : ''}</h3>${kv([['Tipo', c.tipo], ['Lubricación', c.lubricacion], ['Producto', c.producto], ['Punto de muestra', c.punto], ['Descripción del punto', c.descPunto], ['Fabricante', c.fabricante], ['Modelo', c.modelo], ['N° de serie', c.serie], ['Descripción', c.descripcion], ['Foto', d.coNuevo && d.co.foto ? 'Adjunta' : '']])}</div>
+      <div class="card"><h3>Muestra</h3>${kv([['Fecha de extracción', fechaAR(m.fecha)], ['Horas lubricante', h(m.hl), 1], ['Horas máquina', h(m.hm), 1], ['Producto', m.producto]])}</div>
       </main>` + bar('<button class="btn" data-act="enviar" id="btnEnviar">Guardar y enviar</button>');
   },
   ok() {
@@ -519,7 +522,7 @@ const V = {
       <h2>Si no hay señal</h2>
       <ul><li>La app funciona igual. La muestra queda como <b>Pendiente de envío</b>.</li><li>Cuando tengas señal, abrí la app y dejala abierta unos segundos hasta ver <b>✓ Enviada</b>.</li><li>No desinstales la app ni borres los datos del navegador si tenés muestras pendientes.</li></ul>
       <h2>Horas</h2>
-      <ul><li>Si no tenés el dato exacto, poné tu mejor estimación y marcá <b>≈ Aproximado</b>. Un valor aproximado sirve mucho más que el campo vacío.</li></ul>
+      <ul><li>Si no tenés el dato exacto, poné tu mejor estimación. Sirve mucho más que el campo vacío.</li></ul>
       <h2>Instalar en el teléfono</h2>
       <ul><li><b>Android (Chrome):</b> menú ⋮ → “Agregar a pantalla principal” o “Instalar app”.</li><li><b>iPhone (Safari):</b> botón Compartir → “Agregar a inicio”.</li></ul></main>`;
   }
@@ -558,9 +561,9 @@ function exigir(pares) {
 }
 function okEq() {
   const q = S.draft.eq;
-  [['planta', 'plantas'], ['ubicacion', 'ubicaciones'], ['sector', 'sectores'], ['tipo', 'tiposEq'], ['fabricante', 'fabEq']].forEach(([k, s]) => { q[k] = canon(s, q[k]); });
-  ['modelo', 'serie', 'observacion'].forEach(k => { q[k] = tidy(q[k]); });
-  if (!exigir([['eq.planta', 'Escribí el nombre de la planta'], ['eq.ubicacion', 'Escribí la ubicación de la planta'], ['eq.sector', 'Escribí el sector donde está el equipo'], ['eq.tipo', 'Escribí qué tipo de equipo es'], ['eq.fabricante', 'Escribí el fabricante del equipo']])) return;
+  [['planta', 'plantas'], ['sector', 'sectores'], ['ubicacionTecnica', 'ubicTec'], ['tipo', 'tiposEq'], ['fabricante', 'fabEq']].forEach(([k, s]) => { q[k] = canon(s, q[k]); });
+  ['descUbicacion', 'modelo', 'serie', 'observacion'].forEach(k => { q[k] = tidy(q[k]); });
+  if (!exigir([['eq.planta', 'Escribí el nombre de la planta'], ['eq.sector', 'Escribí el sector donde está el equipo'], ['eq.ubicacionTecnica', 'Escribí la ubicación técnica del equipo'], ['eq.tipo', 'Escribí qué tipo de equipo es'], ['eq.fabricante', 'Escribí el fabricante del equipo']])) return;
   if (!S.draft.equipoId) S.draft.equipoId = 'EQ-' + uid();
   S.draft.coNuevo = true; S.draft.compId = null;
   go('componenteNuevo');
@@ -568,7 +571,7 @@ function okEq() {
 function okCo() {
   const c = S.draft.co;
   [['tipo', 'tiposCo'], ['producto', 'productos'], ['punto', 'puntos'], ['fabricante', 'fabCo']].forEach(([k, s]) => { c[k] = canon(s, c[k]); });
-  ['modelo', 'serie', 'descripcion'].forEach(k => { c[k] = tidy(c[k]); });
+  ['descPunto', 'modelo', 'serie', 'descripcion'].forEach(k => { c[k] = tidy(c[k]); });
   if (!exigir([['co.tipo', 'Escribí qué tipo de componente es'], ['co.lubricacion', 'Elegí Manual o Automática'], ['co.producto', 'Escribí el producto de lubricación'], ['co.punto', 'Escribí el punto de muestra']])) return;
   if (!S.draft.compId) S.draft.compId = 'CO-' + uid();
   S.draft.mu.producto = c.producto;
@@ -585,7 +588,7 @@ function okMu(forzar) {
   if (!forzar) {
     const faltan = [m.hl === '' ? 'las horas del lubricante' : '', m.hm === '' ? 'las horas de la máquina' : ''].filter(Boolean);
     if (faltan.length) {
-      S.sheet = { titulo: 'Faltan ' + faltan.join(' y '), texto: 'El laboratorio necesita ese dato para interpretar el análisis. Un valor aproximado sirve mucho más que el campo vacío.', no: 'Volver y completar', si: 'Continuar sin el dato', accion: 'forzarMu' };
+      S.sheet = { titulo: 'Faltan ' + faltan.join(' y '), texto: 'El laboratorio necesita ese dato para interpretar el análisis. Una estimación sirve mucho más que el campo vacío.', no: 'Volver y completar', si: 'Continuar sin el dato', accion: 'forzarMu' };
       render(); return;
     }
     if (Number(m.hm) < Number(m.hl)) {
@@ -608,9 +611,9 @@ async function enviar() {
   if (m.hl !== '' && m.hm !== '' && Number(m.hm) < Number(m.hl)) alertas.push('Horas máquina menores que horas lubricante');
   const datos = {
     uuid: uid() + uid(), codigo: d.codigo, vendedor: S.vendor.nombre, vendedorId: S.vendor.id, creado: new Date().toISOString(), app: VERSION,
-    equipo: { id: e.id, cliente: e.cliente, ubicacion: e.ubicacion, planta: e.planta, sector: e.sector, tipo: e.tipo, fabricante: e.fabricante, modelo: e.modelo || '', serie: e.serie || '', observacion: e.observacion || '', foto: d.eqNuevo ? d.eq.foto : '' },
-    componente: { id: c.id, tipo: c.tipo, lubricacion: c.lubricacion, producto: c.producto, punto: c.punto, fabricante: c.fabricante || '', modelo: c.modelo || '', serie: c.serie || '', descripcion: c.descripcion || '', foto: d.coNuevo ? d.co.foto : '' },
-    muestra: { fecha: m.fecha, horasLubricante: m.hl === '' ? null : Number(m.hl), hlAprox: !!m.hlAprox && m.hl !== '', horasMaquina: m.hm === '' ? null : Number(m.hm), hmAprox: !!m.hmAprox && m.hm !== '', producto: m.producto },
+    equipo: { id: e.id, cliente: e.cliente, planta: e.planta, sector: e.sector, ubicacionTecnica: e.ubicacionTecnica || '', descUbicacion: e.descUbicacion || '', tipo: e.tipo, fabricante: e.fabricante, modelo: e.modelo || '', serie: e.serie || '', observacion: e.observacion || '', foto: d.eqNuevo ? d.eq.foto : '' },
+    componente: { id: c.id, tipo: c.tipo, lubricacion: c.lubricacion, producto: c.producto, punto: c.punto, descPunto: c.descPunto || '', fabricante: c.fabricante || '', modelo: c.modelo || '', serie: c.serie || '', descripcion: c.descripcion || '', foto: d.coNuevo ? d.co.foto : '' },
+    muestra: { fecha: m.fecha, horasLubricante: m.hl === '' ? null : Number(m.hl), horasMaquina: m.hm === '' ? null : Number(m.hm), producto: m.producto },
     alertas
   };
   // Catálogo local: lo nuevo queda disponible aunque no haya señal
@@ -708,15 +711,10 @@ const ACT = {
   },
   nuevoCo() { S.draft.coNuevo = true; S.draft.compId = null; go('componenteNuevo'); },
   lub(el) { S.draft.co.lubricacion = el.dataset.val; delete S.errs['co.lubricacion']; guardarBorrador(); render(); },
-  aprox(el) { const p = el.dataset.path; setp(p, !getp(p)); el.setAttribute('aria-pressed', getp(p) ? 'true' : 'false'); guardarBorrador(); },
   chip(el) {
     const p = el.dataset.path; setp(p, el.dataset.val);
     const inp = app.querySelector(`[data-m="${p}"]`); if (inp) inp.value = el.dataset.val;
-    if (p === 'eq.planta') { // la ubicación de una planta conocida se completa sola
-      const e = eqsCliente(S.draft.cliente).find(x => norm(x.planta) === norm(el.dataset.val));
-      if (e && !tidy(S.draft.eq.ubicacion)) { S.draft.eq.ubicacion = e.ubicacion; const u = app.querySelector('[data-m="eq.ubicacion"]'); if (u) u.value = e.ubicacion; refrescarChips('eq.ubicacion'); }
-      refrescarChips('eq.sector');
-    }
+    if (p === 'eq.planta') { refrescarChips('eq.sector'); refrescarChips('eq.ubicacionTecnica'); }
     refrescarChips(p); if (p === 'mu.producto') avisoCambio(); guardarBorrador();
   },
   quitarFoto(el) { setp(el.dataset.path, ''); guardarBorrador(); render(); },
@@ -773,11 +771,11 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.inst
 /* ───────── Arranque ───────── */
 const EJEMPLOS = {
   equipos: [
-    { id: 'EQ-ej1', cliente: 'Ejemplo Agro S.A.', ubicacion: 'Río Cuarto, Córdoba', planta: 'Planta Norte', sector: 'Sala de máquinas', tipo: 'Compresor', fabricante: 'Fabricante Demo', modelo: 'X-200', serie: '', observacion: '' },
-    { id: 'EQ-ej2', cliente: 'Ejemplo Agro S.A.', ubicacion: 'Río Cuarto, Córdoba', planta: 'Planta Norte', sector: 'Molienda', tipo: 'Reductor', fabricante: 'Fabricante Demo', modelo: '', serie: '', observacion: '' }
+    { id: 'EQ-ej1', cliente: 'Ejemplo Agro S.A.', planta: 'Planta Norte', sector: 'Sala de máquinas', ubicacionTecnica: 'Línea 1 – Nivel 0', descUbicacion: 'El compresor grande', tipo: 'Compresor', fabricante: 'Fabricante Demo', modelo: 'X-200', serie: '', observacion: '' },
+    { id: 'EQ-ej2', cliente: 'Ejemplo Agro S.A.', planta: 'Planta Norte', sector: 'Molienda', ubicacionTecnica: 'Molino 3', descUbicacion: '', tipo: 'Reductor', fabricante: 'Fabricante Demo', modelo: '', serie: '', observacion: '' }
   ],
   componentes: [
-    { id: 'CO-ej1', equipoId: 'EQ-ej1', tipo: 'Cilindro', lubricacion: 'Automática', producto: 'Aceite Demo ISO 46', punto: 'Cárter', fabricante: '', modelo: '', serie: '', descripcion: '' }
+    { id: 'CO-ej1', equipoId: 'EQ-ej1', tipo: 'Cilindro', lubricacion: 'Automática', producto: 'Aceite Demo ISO 46', punto: 'Cárter', descPunto: 'Tapón lateral', fabricante: '', modelo: '', serie: '', descripcion: '' }
   ]
 };
 (async function start() {
@@ -790,6 +788,11 @@ const EJEMPLOS = {
   try { history.replaceState({ v: S.view }, ''); } catch (e) { /* sin historial */ }
   render();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const habia = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!habia) return; // primera instalación: no hace falta recargar
+      if (S.view === 'home' || S.view === 'vendor') location.reload(); else S.recargar = true;
+    });
     navigator.serviceWorker.register('sw.js').catch(() => { /* la app funciona igual, pero sin modo sin señal */ });
   }
   sync();

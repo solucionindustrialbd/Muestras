@@ -1,6 +1,6 @@
 /* Guarda la app en el teléfono para que abra sin señal.
    Para publicar una versión nueva: subir los archivos y cambiar el número de VERSION. */
-const VERSION = 'muestras-v1.0.0';
+const VERSION = 'muestras-v1.1.0';
 const ARCHIVOS = ['./', 'index.html', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
 
 self.addEventListener('install', e => {
